@@ -16,6 +16,7 @@ from .bifurcation.thermoacoustic import ThermoacousticConfig, ThermoacousticMode
 from .rate.amoc import AMOCRateConfig, AMOCRateModel
 from .rate.bautin import BautinConfig, BautinModel
 from .rate.compost_bomb import CompostBombConfig, CompostBombModel
+from .rate.power_grid import PowerGridRateConfig, PowerGridRateModel
 from .rate.saddle_node import SaddleNodeConfig, SaddleNodeModel
 from .types import BoxModel
 
@@ -103,6 +104,14 @@ SYSTEM_REGISTRY: Dict[str, SystemSpec] = {
         config_cls=AMOCRateConfig,
         model_cls=AMOCRateModel,
         description="AMOC 2-box model (rate-induced)",
+    ),
+    "r_power_grid": SystemSpec(
+        name="r_power_grid",
+        system_type=SystemType.RATE,
+        rate_system="power_grid",
+        config_cls=PowerGridRateConfig,
+        model_cls=PowerGridRateModel,
+        description="3-bus electrical power grid model (rate-induced voltage collapse)",
     ),
     # Semi-real bifurcation systems (for validation)
     "b_harvesting": SystemSpec(

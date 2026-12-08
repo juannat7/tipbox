@@ -37,6 +37,8 @@ from .rate.bautin import BautinConfig
 from .rate.bautin import BautinModel as Bautin
 from .rate.compost_bomb import CompostBombConfig
 from .rate.compost_bomb import CompostBombModel as CompostBomb
+from .rate.power_grid import PowerGridRateConfig
+from .rate.power_grid import PowerGridRateModel as PowerGridRate
 from .rate.saddle_node import SaddleNodeConfig
 from .rate.saddle_node import SaddleNodeModel as SaddleNode
 
@@ -52,6 +54,8 @@ __all__ = [
     "CompostBombConfig",
     "MayHarvesting",
     "MayHarvestingConfig",
+    "PowerGridRate",
+    "PowerGridRateConfig",
     "Ricker",
     "RickerConfig",
     "RosenzweigMacArthur",
