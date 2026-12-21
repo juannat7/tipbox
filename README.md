@@ -131,6 +131,7 @@ Model links include equations and defaults; observation links describe `.load()`
 | [Moving Bautin](https://juannat7.github.io/tipbox/models/bautin.html) | `Bautin` | Rate-induced |
 | [Compost bomb](https://juannat7.github.io/tipbox/models/compost.html) | `CompostBomb` | Rate-induced |
 | [Ocean overturning](https://juannat7.github.io/tipbox/models/amoc.html#amoc-rate) | `AMOCRate` | Rate-induced |
+| [3-bus power grid](https://juannat7.github.io/tipbox/models/power_grid.html) | `PowerGridRate` | Rate-induced |
 | [Ricker population map](https://juannat7.github.io/tipbox/models/ricker.html) | `Ricker` | Population decline |
 | [Combustion oscillator](https://juannat7.github.io/tipbox/models/thermoacoustic.html) | `Thermoacoustic` | Subcritical Hopf |
 | **Empirical observations** | | |
