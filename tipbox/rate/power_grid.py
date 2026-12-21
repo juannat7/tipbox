@@ -13,21 +13,22 @@ triggers rate-induced voltage collapse (V -> 0).
 
 import math
 from dataclasses import dataclass
-from typing import Optional
 
 import jax
 import jax.numpy as jnp
 from jax import lax
 
 from ..types import BoxModel
-from ..utils import parameter, register_dataclass_pytree
+from ..utils import parameter, register_dataclass_pytree, sampling_stride
 
 
 def _forcing_ramp(
     t: jnp.ndarray, r: float, q_shift: float, q1_0: float = 5.0
 ) -> jnp.ndarray:
     """Q_1(t) = q1_0 + q_shift / cosh(r * t) for t < 0, q1_0 + q_shift for t >= 0."""
-    return jnp.where(t < 0.0, q1_0 + q_shift / jnp.cosh(r * t), q1_0 + q_shift)
+    e = jnp.exp(-jnp.abs(r * t))
+    sech = (2.0 * e) / (1.0 + e * e)
+    return jnp.where(t < 0.0, q1_0 + q_shift * sech, q1_0 + q_shift)
 
 
 @register_dataclass_pytree
@@ -146,10 +147,10 @@ def _drift(
 ) -> jnp.ndarray:
     """Right-hand side of the 4D power-grid ODE (Ritchie et al. 2023)."""
     delta_m, w_m, delta, V = state[0], state[1], state[2], state[3]
-    sin_tm = math.sin(cfg.theta_m)
-    cos_tm = math.cos(cfg.theta_m)
-    sin_t0 = math.sin(cfg.theta_0prime)
-    cos_t0 = math.cos(cfg.theta_0prime)
+    sin_tm = jnp.sin(cfg.theta_m)
+    cos_tm = jnp.cos(cfg.theta_m)
+    sin_t0 = jnp.sin(cfg.theta_0prime)
+    cos_t0 = jnp.cos(cfg.theta_0prime)
 
     p_l = (
         -cfg.V_0prime * V * cfg.Y_0prime * jnp.sin(delta + cfg.theta_0prime)
@@ -195,7 +196,9 @@ def _rk4_step(
     k3 = _drift(state + 0.5 * dt * k2, q_mid, cfg)
     k4 = _drift(state + dt * k3, q_next, cfg)
     nxt = state + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
-    collapsed = (state[3] <= 0.0) | (nxt[3] <= 0.0) | (~jnp.isfinite(nxt).all())
+    state_finite = jnp.isfinite(state).all()
+    nxt_finite = jnp.isfinite(nxt).all()
+    collapsed = state_finite & ((state[3] <= 0.0) | (nxt_finite & (nxt[3] <= 0.0)))
     frozen = jnp.array([state[0], state[1], state[2], 0.0], dtype=state.dtype)
     return jnp.where(collapsed, frozen, nxt)
 
@@ -223,6 +226,19 @@ class PowerGridRateModel(BoxModel):
     uses_midpoint_forcing = True
     forcing_name = "reactive_power_demand"
     time_unit = "model time"
+
+    def __init__(self, config=None, **parameters):
+        super().__init__(config=config, **parameters)
+        for name in ("M", "T", "K_qw", "K_pv"):
+            val = getattr(self._config, name)
+            if isinstance(val, bool):
+                raise TypeError(f"{name} must be a real number, not bool")
+            try:
+                fval = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{name} must be finite and non-zero") from exc
+            if not math.isfinite(fval) or fval == 0.0:
+                raise ValueError(f"{name} must be finite and non-zero")
 
     def _mean_initial_state(self) -> jnp.ndarray:
         return jnp.array(
@@ -284,9 +300,20 @@ class PowerGridRateModel(BoxModel):
         def step(state, inputs):
             qc, qm, qn, noise_t = inputs
             det_next = _rk4_step(state, qc, qm, qn, dt, self._config)
-            collapsed = (state[3] <= 0.0) | (det_next[3] <= 0.0)
+            state_finite = jnp.isfinite(state).all()
+            det_finite = jnp.isfinite(det_next).all()
+            collapsed = (
+                state_finite
+                & det_finite
+                & ((state[3] <= 0.0) | (det_next[3] <= 0.0))
+            )
             noisy_next = det_next + noise_scale * noise_t
-            noisy_next = noisy_next.at[3].set(jnp.maximum(noisy_next[3], 0.0))
+            clamped_v = jnp.where(
+                jnp.isfinite(noisy_next[3]),
+                jnp.maximum(noisy_next[3], 0.0),
+                noisy_next[3],
+            )
+            noisy_next = noisy_next.at[3].set(clamped_v)
             state_next = jnp.where(collapsed, det_next, noisy_next)
             return state_next, state_next
 
@@ -298,8 +325,8 @@ class PowerGridRateModel(BoxModel):
         key: jax.random.PRNGKey,
         total_len: int,
         sigma_tilde: float = 0.01,
-        initial_state: Optional[jnp.ndarray] = None,
-        noise: Optional[jnp.ndarray] = None,
+        initial_state: jnp.ndarray | None = None,
+        noise: jnp.ndarray | None = None,
         null_simulation: bool = False,
     ):
         """Simulate rate-induced power-grid voltage collapse on [t_start, t_end]."""
@@ -307,7 +334,21 @@ class PowerGridRateModel(BoxModel):
 
         dt_out = self._config.dt
         dt_inner = self._config.dt_inner
+        step = sampling_stride(dt_out, dt_inner)
+        if (
+            not math.isfinite(self._config.t_start)
+            or not math.isfinite(self._config.t_end)
+            or self._config.t_end <= self._config.t_start
+        ):
+            raise ValueError("t_start and t_end must be finite with t_end > t_start")
+        if not math.isfinite(sigma_tilde) or sigma_tilde < 0.0:
+            raise ValueError("sigma_tilde must be finite and nonnegative")
+
         time_inner = jnp.arange(self._config.t_start, self._config.t_end, dt_inner)
+        if time_inner.shape[0] < 2:
+            raise ValueError(
+                "Simulation interval must contain at least two integration steps"
+            )
         q_inner = self._Q_schedule(time_inner, null_simulation)
         t_mid = time_inner[:-1] + 0.5 * dt_inner
         q_mid = self._Q_schedule(t_mid, null_simulation)
@@ -315,14 +356,23 @@ class PowerGridRateModel(BoxModel):
 
         if initial_state is None:
             initial_state = self._mean_initial_state()
-        else:
-            initial_state = jnp.asarray(initial_state)
+        initial_state = jnp.atleast_1d(jnp.asarray(initial_state, dtype=float))
+        if initial_state.shape != (4,) or not bool(jnp.isfinite(initial_state).all()):
+            raise ValueError("initial_state must be finite and shaped (4,)")
+
+        n_steps = q_cur.shape[0]
+        if noise is not None:
+            noise_arr = jnp.asarray(noise, dtype=float)
+            if noise_arr.shape != (n_steps, 4) or not bool(
+                jnp.isfinite(noise_arr).all()
+            ):
+                raise ValueError(f"noise must be finite and shaped {(n_steps, 4)}")
 
         deterministic = sigma_tilde <= 1e-9
-        n_steps = q_cur.shape[0]
         if deterministic:
             noise_scale = jnp.zeros(4)
-            noise_arr = jnp.zeros((n_steps, 4))
+            if noise is None:
+                noise_arr = jnp.zeros((n_steps, 4))
         else:
             noise_scale = (
                 jnp.array(
@@ -336,17 +386,13 @@ class PowerGridRateModel(BoxModel):
                 * jnp.sqrt(dt_inner)
                 * sigma_tilde
             )
-            noise_arr = (
-                jax.random.normal(key_noise, (n_steps, 4))
-                if noise is None
-                else jnp.asarray(noise)
-            )
+            if noise is None:
+                noise_arr = jax.random.normal(key_noise, (n_steps, 4))
 
         path_inner = self._simulate_path(
             q_cur, q_mid, q_next, dt_inner, initial_state, noise_scale, noise_arr
         )
 
-        step = max(1, round(dt_out / dt_inner))
         time = time_inner[::step]
         path = path_inner[::step]
         q_t = q_inner[::step]
@@ -362,13 +408,11 @@ class PowerGridRateModel(BoxModel):
         param_values=None,
         **kwargs,
     ) -> bool:
-        """True if load voltage falls below V_collapse_threshold."""
+        """True if trajectory is finite and load voltage falls below V_collapse_threshold."""
+        if not bool(jnp.isfinite(trajectory).all()):
+            return False
         voltage = trajectory[:, 0] if trajectory.ndim == 2 else trajectory
-        return bool(
-            jnp.any(
-                jnp.isfinite(voltage) & (voltage < self._config.V_collapse_threshold)
-            )
-        )
+        return bool(jnp.any(voltage < self._config.V_collapse_threshold))
 
     def locate_transition(
         self,

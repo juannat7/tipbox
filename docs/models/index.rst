@@ -52,6 +52,8 @@ Rate-induced
      - Wieczorek et al. (2011)
    * - :ref:`AMOCRate <amoc-rate>`
      - Alkhayuon et al. (2019)
+   * - :doc:`PowerGridRate <power_grid>`
+     - Ritchie et al. (2023)
 
 .. _empirical-observations:
 
@@ -110,5 +112,6 @@ Simulation
    bautin
    compost
    amoc
+   power_grid
    ricker
    thermoacoustic
