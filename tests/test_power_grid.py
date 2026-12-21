@@ -325,6 +325,59 @@ def test_power_grid_forcing_rate_jacfwd_finite_in_float32():
     assert bool(jnp.isfinite(dv_dr))
 
 
+def test_power_grid_parameter_sensitivities_through_constructor():
+    cfg = PowerGridRateConfig()
+    for param in ("M", "T", "K_qw", "K_pv"):
+        base_val = float(getattr(cfg, param))
+
+        def voltage(val, name=param):
+            model = PowerGridRate(**{name: val})
+            return model.simulate(jax.random.PRNGKey(0), 1500, sigma_tilde=0.0)[1][999]
+
+        sens = jax.jacfwd(voltage)(base_val)
+        assert bool(jnp.isfinite(sens))
+
+
+def test_power_grid_time_grid_alignment_between_generate_and_make_trajectory():
+    model = PowerGridRate()
+    time_sim, voltage_sim, q_sim, _, _ = model.simulate(
+        jax.random.PRNGKey(0), 1500, sigma_tilde=0.0, null_simulation=False
+    )
+    traj = model.make_trajectory(seed=0, noise=0.0, null_simulation=False)
+
+    assert time_sim.shape == (1500,)
+    assert traj.time.shape == (1501,)
+    np.testing.assert_array_equal(np.asarray(time_sim), np.asarray(traj.time[:-1]))
+
+    sim_idx = model.locate_transition(
+        voltage_sim, null_simulation=False, time=time_sim, param_values=q_sim
+    )
+    traj_idx = model.locate_transition(
+        traj.trajectory,
+        null_simulation=False,
+        time=traj.time,
+        param_values=traj.param_values,
+    )
+    assert sim_idx == 1000
+    assert traj_idx == 1000
+
+    full_tip, seg_tip, _info_tip = tipbox.generate.generate(
+        jax.random.PRNGKey(0),
+        tipping_type="r_power_grid",
+        null_simulation=False,
+        context_samples=200,
+        excluded_samples=1,
+        buffer_samples=200,
+        sigma_tilde=0.01,
+    )
+    assert seg_tip.trajectory.shape == (200,)
+    assert full_tip.metadata["transition_index"] == 1000
+    assert seg_tip.metadata["transition_index"] == 1000
+    np.testing.assert_array_equal(
+        np.asarray(full_tip.time), np.asarray(traj.time[:-1])
+    )
+
+
 def test_power_grid_generate_dataset_defaults():
     batch = generate_dataset(
         PowerGridRate(),

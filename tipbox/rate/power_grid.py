@@ -231,6 +231,8 @@ class PowerGridRateModel(BoxModel):
         super().__init__(config=config, **parameters)
         for name in ("M", "T", "K_qw", "K_pv"):
             val = getattr(self._config, name)
+            if isinstance(val, jax.core.Tracer):
+                continue
             if isinstance(val, bool):
                 raise TypeError(f"{name} must be a real number, not bool")
             try:
@@ -344,13 +346,23 @@ class PowerGridRateModel(BoxModel):
         if not math.isfinite(sigma_tilde) or sigma_tilde < 0.0:
             raise ValueError("sigma_tilde must be finite and nonnegative")
 
-        time_inner = jnp.arange(self._config.t_start, self._config.t_end, dt_inner)
-        if time_inner.shape[0] < 2:
+        span = self._config.t_end - self._config.t_start
+        raw_steps = span / dt_inner
+        rounded_steps = round(raw_steps)
+        n_inner = (
+            rounded_steps
+            if math.isclose(rounded_steps * dt_inner, span, rel_tol=1e-7)
+            else math.ceil(raw_steps)
+        )
+        if n_inner < 2:
             raise ValueError(
                 "Simulation interval must contain at least two integration steps"
             )
+        time_inner = self._config.t_start + jnp.arange(n_inner) * dt_inner
         q_inner = self._Q_schedule(time_inner, null_simulation)
-        t_mid = time_inner[:-1] + 0.5 * dt_inner
+        t_mid = self._config.t_start + (2 * jnp.arange(n_inner - 1) + 1) * (
+            0.5 * dt_inner
+        )
         q_mid = self._Q_schedule(t_mid, null_simulation)
         q_cur, q_next = q_inner[:-1], q_inner[1:]
 

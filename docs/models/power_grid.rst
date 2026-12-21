@@ -87,5 +87,5 @@ Parameters and defaults
 
 References: `Ritchie et al. (2023)
 <https://doi.org/10.5194/esd-14-669-2023>`_, `Budd and Wilson (2002)
-<https://doi.org/10.1098/rspa.2001.0897>`_, and `Ajjarapu and Lee (1992)
-<https://doi.org/10.1109/59.141748>`_.
+<https://doi.org/10.1109/TCSI.2002.1001947>`_, and `Ajjarapu and Lee (1992)
+<https://doi.org/10.1109/59.141738>`_.
